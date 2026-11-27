@@ -126,6 +126,19 @@ function EntryModal({ type, onClose, onSubmit, saving }) {
 
 function ConfirmDeleteModal({ entry, type, deleting, onCancel, onConfirm }) {
   const label = type === 'maps' ? 'map' : 'profile'
+  const [deleteCode, setDeleteCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+
+  function handleConfirm(event) {
+    event.preventDefault()
+    if (deleteCode !== '8967') {
+      setCodeError('Incorrect code. This entry was not deleted.')
+      return
+    }
+    setCodeError('')
+    onConfirm()
+  }
+
   return (
     <div
       className="modal-backdrop"
@@ -141,12 +154,28 @@ function ConfirmDeleteModal({ entry, type, deleting, onCancel, onConfirm }) {
         <p id="delete-modal-description">
           <strong>{entry.name || 'Untitled'}</strong> will be permanently removed from the shared collection.
         </p>
-        <div className="modal-actions">
-          <button className="button secondary" type="button" onClick={onCancel} disabled={deleting}>Cancel</button>
-          <button className="button delete-confirm" type="button" onClick={onConfirm} disabled={deleting}>
-            {deleting ? 'Deleting…' : 'Delete'}
-          </button>
-        </div>
+        <form onSubmit={handleConfirm}>
+          <label>
+            Deletion code
+            <input
+              type="password"
+              inputMode="numeric"
+              value={deleteCode}
+              onChange={(event) => setDeleteCode(event.target.value)}
+              placeholder="Enter deletion code"
+              autoComplete="off"
+              maxLength={4}
+              pattern="[0-9]{4}"
+            />
+          </label>
+          {codeError && <p className="form-error" role="alert">{codeError}</p>}
+          <div className="modal-actions">
+            <button className="button secondary" type="button" onClick={onCancel} disabled={deleting}>Cancel</button>
+            <button className="button delete-confirm" type="submit" disabled={deleting}>
+              {deleting ? 'Deleting…' : 'Delete'}
+            </button>
+          </div>
+        </form>
       </section>
     </div>
   )
