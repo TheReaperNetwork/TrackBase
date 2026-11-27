@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   addEntry,
   deleteEntry,
   fetchCollection,
   isJsonBinConfigured,
+  publishAnnouncement,
 } from './jsonbin'
 import './App.css'
 
@@ -17,10 +18,13 @@ function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function EntryCard({ entry, type, onDelete, onCopy, busyId }) {
+function EntryCard({ entry, type, onDelete, onCopy, busyId, devMode, exploding, onMapClick }) {
   const isMap = type === 'maps'
   return (
-    <article className="entry-card">
+    <article
+      className={`entry-card${isMap ? ' map-card' : ''}${exploding ? ' exploding' : ''}${devMode && isMap ? ' dev-clickable' : ''}`}
+      onClick={() => devMode && isMap && onMapClick(entry.id)}
+    >
       <div className="entry-heading">
         <div>
           <span className="entry-type">{isMap ? 'Map' : 'Profile'}</span>
@@ -181,6 +185,113 @@ function ConfirmDeleteModal({ entry, type, deleting, onCancel, onConfirm }) {
   )
 }
 
+function DevCodeModal({ onCancel, onUnlock }) {
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+
+  function handleSubmit(event) {
+    event.preventDefault()
+    if (code !== '1215') {
+      setError('Incorrect developer code.')
+      return
+    }
+    onUnlock()
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section className="modal dev-code-modal" role="dialog" aria-modal="true" aria-labelledby="dev-code-title">
+        <span className="eyebrow">Developer access</span>
+        <h2 id="dev-code-title">Enter developer code</h2>
+        <form onSubmit={handleSubmit}>
+          <input type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4}
+            value={code} onChange={(event) => setCode(event.target.value)}
+            placeholder="••••" autoComplete="off" autoFocus />
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="modal-actions">
+            <button className="button secondary" type="button" onClick={onCancel}>Cancel</button>
+            <button className="button primary" type="submit">Unlock</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+function DevConsole({ onClose, onExplode, onShake, onGlow, onMoveMaps, onReset, onAnnounce }) {
+  const panelRef = useRef(null)
+  const dragRef = useRef(null)
+  const [announcement, setAnnouncement] = useState('')
+
+  useEffect(() => {
+    const panel = panelRef.current
+    const handle = dragRef.current
+    if (!panel || !handle) return undefined
+
+    let offsetX = 0
+    let offsetY = 0
+
+    function beginDrag(event) {
+      const rect = panel.getBoundingClientRect()
+      offsetX = event.clientX - rect.left
+      offsetY = event.clientY - rect.top
+      globalThis.addEventListener('pointermove', movePanel)
+      globalThis.addEventListener('pointerup', endDrag)
+    }
+
+    function movePanel(event) {
+      const left = Math.max(8, Math.min(globalThis.innerWidth - panel.offsetWidth - 8, event.clientX - offsetX))
+      const top = Math.max(8, Math.min(globalThis.innerHeight - panel.offsetHeight - 8, event.clientY - offsetY))
+      panel.style.left = `${left}px`
+      panel.style.top = `${top}px`
+      panel.style.right = 'auto'
+      panel.style.bottom = 'auto'
+    }
+
+    function endDrag() {
+      globalThis.removeEventListener('pointermove', movePanel)
+      globalThis.removeEventListener('pointerup', endDrag)
+    }
+
+    handle.addEventListener('pointerdown', beginDrag)
+    return () => {
+      handle.removeEventListener('pointerdown', beginDrag)
+      endDrag()
+    }
+  }, [])
+
+  return (
+    <aside className="dev-console" ref={panelRef} aria-label="Developer console">
+      <header ref={dragRef} className="dev-console-header">
+        <span><i /> DEV CONSOLE</span>
+        <button type="button" onClick={onClose} aria-label="Close developer console">×</button>
+      </header>
+      <div className="dev-console-body">
+        <button type="button" onClick={onExplode}>Explode a random map</button>
+        <button type="button" onClick={onShake}>Screen shake</button>
+        <button type="button" onClick={onGlow}>Rainbow glow</button>
+        <button type="button" onClick={onMoveMaps}>Move all maps</button>
+        <button type="button" onClick={onReset}>Reset effects</button>
+      </div>
+      <div className="dev-announcement">
+        <input
+          value={announcement}
+          onChange={(event) => setAnnouncement(event.target.value)}
+          onPointerDown={(event) => event.stopPropagation()}
+          maxLength={500}
+          placeholder="Announcement message"
+          aria-label="Announcement message"
+        />
+        <button type="button" onClick={() => {
+          if (!announcement.trim()) return
+          onAnnounce(announcement)
+          setAnnouncement('')
+        }}>Send to everyone</button>
+      </div>
+    </aside>
+  )
+}
+
 function App() {
   const [activeTab, setActiveTab] = useState('maps')
   const [collection, setCollection] = useState(EMPTY_COLLECTION)
@@ -192,6 +303,14 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [busyId, setBusyId] = useState(null)
   const [pendingDelete, setPendingDelete] = useState(null)
+  const [devCodeOpen, setDevCodeOpen] = useState(false)
+  const [devMode, setDevMode] = useState(false)
+  const [explodingIds, setExplodingIds] = useState([])
+  const [screenShake, setScreenShake] = useState(false)
+  const [rainbowGlow, setRainbowGlow] = useState(false)
+  const [moveMaps, setMoveMaps] = useState(false)
+  const [announcementOverlay, setAnnouncementOverlay] = useState(null)
+  const lastAnnouncementId = useRef(null)
 
   const showToast = useCallback((message) => {
     setToast(message)
@@ -203,6 +322,15 @@ function App() {
     try {
       const latest = await fetchCollection()
       setCollection(latest)
+
+      if (latest.announcement?.id) {
+        if (lastAnnouncementId.current === null) {
+          lastAnnouncementId.current = latest.announcement.id
+        } else if (lastAnnouncementId.current !== latest.announcement.id) {
+          lastAnnouncementId.current = latest.announcement.id
+          setAnnouncementOverlay(latest.announcement)
+        }
+      }
     } catch (loadError) {
       setError(loadError.message)
     } finally {
@@ -214,6 +342,12 @@ function App() {
     if (!isJsonBinConfigured()) return undefined
     const timeout = globalThis.setTimeout(() => loadCollection(), 0)
     return () => globalThis.clearTimeout(timeout)
+  }, [loadCollection])
+
+  useEffect(() => {
+    if (!isJsonBinConfigured()) return undefined
+    const interval = globalThis.setInterval(() => loadCollection(true), 3000)
+    return () => globalThis.clearInterval(interval)
   }, [loadCollection])
 
   useEffect(() => {
@@ -268,6 +402,25 @@ function App() {
     }
   }
 
+  function explodeMap(id) {
+    setExplodingIds((current) => current.includes(id) ? current : [...current, id])
+    globalThis.setTimeout(() => {
+      setExplodingIds((current) => current.filter((entryId) => entryId !== id))
+    }, 700)
+  }
+
+  function explodeRandomMap() {
+    const maps = collection.maps || []
+    if (maps.length) explodeMap(maps[Math.floor(Math.random() * maps.length)].id)
+  }
+
+  function resetDevEffects() {
+    setExplodingIds([])
+    setScreenShake(false)
+    setRainbowGlow(false)
+    setMoveMaps(false)
+  }
+
   const entries = collection[activeTab] || []
   const query = search.trim().toLowerCase()
   const filteredEntries = entries.filter((entry) => {
@@ -277,7 +430,7 @@ function App() {
   })
 
   return (
-    <main className="polytrack-app">
+    <main className={`polytrack-app${screenShake ? ' screen-shake' : ''}${rainbowGlow ? ' rainbow-glow' : ''}${moveMaps ? ' moving-maps' : ''}${devMode ? ' dev-mode' : ''}`}>
       <header className="topbar">
         <div className="brand-mark">P</div>
         <div>
@@ -329,7 +482,17 @@ function App() {
         ) : filteredEntries.length > 0 ? (
           <div className="entry-grid">
             {filteredEntries.map((entry) => (
-              <EntryCard key={entry.id || entry.code} entry={entry} type={activeTab} onDelete={handleDelete} onCopy={handleCopy} busyId={busyId} />
+              <EntryCard
+                key={entry.id || entry.code}
+                entry={entry}
+                type={activeTab}
+                onDelete={handleDelete}
+                onCopy={handleCopy}
+                busyId={busyId}
+                devMode={devMode}
+                exploding={explodingIds.includes(entry.id)}
+                onMapClick={explodeMap}
+              />
             ))}
           </div>
         ) : (
@@ -355,6 +518,51 @@ function App() {
         />
       )}
       {toast && <div className="toast" role="status">✓ {toast}</div>}
+      {announcementOverlay && (
+        <section className="announcement-overlay" role="dialog" aria-modal="true" aria-label="Announcement">
+          <div className="announcement-card">
+            <span>Announcement</span>
+            <h2>{announcementOverlay.message}</h2>
+            <button className="button primary" type="button" onClick={() => setAnnouncementOverlay(null)}>Dismiss</button>
+          </div>
+        </section>
+      )}
+      {devCodeOpen && <DevCodeModal onCancel={() => setDevCodeOpen(false)} onUnlock={() => {
+        setDevCodeOpen(false)
+        setDevMode(true)
+      }} />}
+      {devMode && (
+        <DevConsole
+          onClose={() => setDevMode(false)}
+          onExplode={explodeRandomMap}
+          onShake={() => {
+            setScreenShake(true)
+            globalThis.setTimeout(() => setScreenShake(false), 650)
+          }}
+          onGlow={() => setRainbowGlow((current) => !current)}
+          onMoveMaps={() => setMoveMaps((current) => !current)}
+          onReset={resetDevEffects}
+          onAnnounce={async (message) => {
+            try {
+              const updated = await publishAnnouncement(message)
+              if (updated.announcement) {
+                lastAnnouncementId.current = updated.announcement.id
+                setAnnouncementOverlay(updated.announcement)
+              }
+              await loadCollection(true)
+              showToast('Announcement sent')
+            } catch (announcementError) {
+              setError(announcementError.message)
+            }
+          }}
+        />
+      )}
+      <button
+        className="dev-dot"
+        type="button"
+        aria-label="Developer access"
+        onClick={() => setDevCodeOpen(true)}
+      />
     </main>
   )
 }

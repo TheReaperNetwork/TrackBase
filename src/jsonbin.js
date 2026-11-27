@@ -22,9 +22,14 @@ function normalizeCollection(value) {
   const maps = Array.isArray(value?.maps) ? value.maps : []
   const profiles = Array.isArray(value?.profiles) ? value.profiles : []
 
+  const announcement = value?.announcement && typeof value.announcement === 'object'
+    ? value.announcement
+    : null
+
   return {
     maps: maps.filter((entry) => entry && typeof entry === 'object'),
     profiles: profiles.filter((entry) => entry && typeof entry === 'object'),
+    ...(announcement ? { announcement } : {}),
   }
 }
 
@@ -65,6 +70,7 @@ async function request(path, options = {}) {
   try {
     response = await fetch(`${JSONBIN_BASE_URL}${path}`, {
       ...options,
+      cache: 'no-store',
       headers,
     })
   } catch (networkError) {
@@ -142,5 +148,20 @@ export async function deleteEntry(collection, type, id) {
   return saveCollection({
     ...latest,
     [key]: latest[key].filter((entry) => entry.id !== id),
+  })
+}
+
+export async function publishAnnouncement(message) {
+  const latest = await fetchCollection()
+  const cleanMessage = String(message || '').trim().slice(0, 500)
+  if (!cleanMessage) throw new Error('Announcement cannot be empty.')
+
+  return saveCollection({
+    ...latest,
+    announcement: {
+      id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`,
+      message: cleanMessage,
+      sentAt: new Date().toISOString(),
+    },
   })
 }
